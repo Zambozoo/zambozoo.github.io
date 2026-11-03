@@ -327,7 +327,16 @@
       lastRejectedCode = null;
     }
 
-    async function parseLink(url) {
+    function expandCode(text) {
+      const spotify = text.match(/^s([a-zA-Z0-9]{22})$/);
+      if (spotify) return `https://open.spotify.com/track/${spotify[1]}`;
+      const apple = text.match(/^a(\d+)$/);
+      if (apple) return `https://music.apple.com/us/song/${apple[1]}`;
+      return text;
+    }
+
+    async function parseLink(text) {
+      const url = expandCode(text);
       console.log('[scan] parsing', url);
       const spotify = url.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([a-zA-Z0-9]+)/);
       if (spotify) {
@@ -335,7 +344,7 @@
         return { matched: true, song };
       }
       const apple = url.match(/music\.apple\.com\/[^\s]*[?&]i=(\d+)/)
-                 || url.match(/music\.apple\.com\/[^\/\s]+\/song\/[^\/]+\/(\d+)/);
+                 || url.match(/music\.apple\.com\/[^\/\s]+\/song\/(?:[^\/\s]+\/)?(\d+)/);
       if (apple) {
         const song = await fetchApple(apple[1]);
         return { matched: true, song };

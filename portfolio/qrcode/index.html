@@ -66,9 +66,9 @@
       display: flex; align-items: center; justify-content: center;
       width: 320px; height: 320px; margin: 0 auto 2rem;
       background: #ffffff; border-radius: 16px; border: 1px solid var(--border);
-      padding: 10px;
+      padding: 9px;
     }
-    .qr-stage canvas { display: block; width: 300px; height: 300px; }
+    .qr-stage canvas { display: block; flex: none; width: 300px; height: 300px; }
     .qr-stage.empty::after {
       content: ""; display: block; width: 300px; height: 300px;
       background: repeating-linear-gradient(45deg, #e9edf3 0 10px, #f6f8fb 10px 20px);
@@ -103,6 +103,17 @@
     .btn-ghost:hover { color: var(--text); border-color: var(--accent); }
     .hint { color: var(--muted); font-size: 0.8rem; }
     .error-msg { color: #ff8787; font-size: 0.85rem; min-height: 1.1em; }
+
+    .batch { margin-top: 1.5rem; }
+    .batch h2 { font-size: 1.1rem; }
+    .batch-input {
+      width: 100%; min-height: 160px; resize: vertical;
+      padding: 0.65rem 0.8rem; border-radius: 10px;
+      background: #0f1522; color: var(--text);
+      border: 1px solid var(--border); outline: none;
+      font: 0.85rem ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre;
+    }
+    .batch-input:focus { border-color: var(--accent); }
 
     footer { text-align: center; color: var(--muted); font-size: 0.85rem; margin-top: 3rem; }
   </style>
@@ -163,10 +174,21 @@
       <div class="error-msg" id="errorMsg"></div>
     </div>
 
+    <div class="controls batch">
+      <h2>Batch download</h2>
+      <textarea id="batchInput" class="batch-input" spellcheck="false" placeholder="YEAR&#9;TITLE&#9;TEXT"></textarea>
+      <div class="row">
+        <button id="batchBtn" class="btn" type="button">Download ZIP</button>
+      </div>
+      <div class="hint">One entry per line, tab-separated: YEAR, TITLE, TEXT. Files are named YEAR_TITLE.png and use the error correction and center image above.</div>
+      <div class="error-msg" id="batchMsg"></div>
+    </div>
+
     <footer>Hosted on GitHub Pages.</footer>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/qrious@4.0.2/dist/qrious.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script>
     (function () {
       var body = document.body;
@@ -195,10 +217,10 @@
 
       function showError(msg) { errorMsg.textContent = msg || ''; }
 
-      function drawLogo() {
+      function drawLogo(target) {
         if (!logoImage) return;
-        var ctx = canvas.getContext('2d');
-        var size = canvas.width;
+        var ctx = (target || canvas).getContext('2d');
+        var size = (target || canvas).width;
         var logoSize = Math.round(size * 0.22);
         var pad = Math.round(logoSize * 0.12);
         var box = logoSize + pad * 2;
@@ -209,6 +231,45 @@
         ctx.drawImage(logoImage, x + pad, y + pad, logoSize, logoSize);
       }
 
+      function renderQR(target, text, level) {
+        var tmp = document.createElement('canvas');
+        new QRious({ element: tmp, value: text, size: 300, level: level, padding: 0, background: '#ffffff', foreground: '#0b1120' });
+        var w = tmp.width;
+        var data = tmp.getContext('2d').getImageData(0, 0, w, w).data;
+        function dark(x, y) { return data[(y * w + x) * 4] < 128; }
+
+        var minX = w, minY = w, maxX = -1, maxY = -1;
+        for (var y = 0; y < w; y++) {
+          for (var x = 0; x < w; x++) {
+            if (!dark(x, y)) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+        var run = 0;
+        while (minX + run < w && dark(minX + run, minY)) run++;
+        var px = run / 7;
+        var count = Math.round((maxX - minX + 1) / px);
+
+        var size = target.width;
+        var quiet = 1;
+        var mod = Math.max(1, Math.floor(size / (count + quiet * 2)));
+        var offset = Math.floor((size - mod * count) / 2);
+        var ctx = target.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = '#0b1120';
+        for (var r = 0; r < count; r++) {
+          for (var c = 0; c < count; c++) {
+            if (dark(Math.round(minX + (c + 0.5) * px), Math.round(minY + (r + 0.5) * px))) {
+              ctx.fillRect(offset + c * mod, offset + r * mod, mod, mod);
+            }
+          }
+        }
+      }
+
       function generate() {
         var text = textInput.value.trim();
         if (!text) {
@@ -217,15 +278,7 @@
         }
         showError('');
         try {
-          new QRious({
-            element: canvas,
-            value: text,
-            size: 300,
-            level: eccSelect.value,
-            background: '#ffffff',
-            foreground: '#0b1120',
-            padding: 8
-          });
+          renderQR(canvas, text, eccSelect.value);
         } catch (err) {
           showError('Could not generate: ' + err.message);
           return;
@@ -259,6 +312,73 @@
         logoInput.value = '';
         if (!stage.classList.contains('empty')) generate();
       });
+
+      var batchInput = document.getElementById('batchInput');
+      var batchBtn = document.getElementById('batchBtn');
+      var batchMsg = document.getElementById('batchMsg');
+
+      function safeName(s) {
+        return s.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/\s+/g, ' ').trim();
+      }
+
+      function parseBatch(raw) {
+        var entries = [];
+        var lines = raw.split(/\r?\n/);
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i].trim()) continue;
+          var parts = lines[i].split('\t');
+          if (parts.length < 3) throw new Error('Line ' + (i + 1) + ': expected YEAR, TITLE, TEXT separated by tabs.');
+          var text = parts.slice(2).join('\t').trim();
+          var name = safeName(parts[0].trim() + '_' + parts[1].trim());
+          if (!text) throw new Error('Line ' + (i + 1) + ': TEXT is empty.');
+          if (name === '_') throw new Error('Line ' + (i + 1) + ': YEAR and TITLE are empty.');
+          entries.push({ name: name, text: text });
+        }
+        if (!entries.length) throw new Error('Enter at least one line.');
+        return entries;
+      }
+
+      function canvasToBlob(c) {
+        return new Promise(function (resolve, reject) {
+          c.toBlob(function (b) { b ? resolve(b) : reject(new Error('PNG encoding failed.')); }, 'image/png');
+        });
+      }
+
+      async function downloadBatch() {
+        batchMsg.textContent = '';
+        if (typeof JSZip === 'undefined') { batchMsg.textContent = 'ZIP library failed to load.'; return; }
+        var entries;
+        try { entries = parseBatch(batchInput.value); } catch (err) { batchMsg.textContent = err.message; return; }
+
+        batchBtn.disabled = true;
+        try {
+          var zip = new JSZip();
+          var used = {};
+          var off = document.createElement('canvas');
+          off.width = off.height = 300;
+          for (var i = 0; i < entries.length; i++) {
+            renderQR(off, entries[i].text, eccSelect.value);
+            drawLogo(off);
+            var base = entries[i].name;
+            var n = used[base] = (used[base] || 0) + 1;
+            zip.file((n > 1 ? base + '_' + n : base) + '.png', await canvasToBlob(off));
+          }
+          var blob = await zip.generateAsync({ type: 'blob' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'qrcodes.zip';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        } catch (err) {
+          batchMsg.textContent = 'Could not build ZIP: ' + err.message;
+        } finally {
+          batchBtn.disabled = false;
+        }
+      }
+
+      batchBtn.addEventListener('click', downloadBatch);
     })();
   </script>
 </body>
