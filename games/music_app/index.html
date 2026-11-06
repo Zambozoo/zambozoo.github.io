@@ -346,7 +346,8 @@
       const apple = url.match(/music\.apple\.com\/[^\s]*[?&]i=(\d+)/)
                  || url.match(/music\.apple\.com\/[^\/\s]+\/song\/(?:[^\/\s]+\/)?(\d+)/);
       if (apple) {
-        const song = await fetchApple(apple[1]);
+        const country = (url.match(/music\.apple\.com\/([a-z]{2})\//) || [])[1] || 'us';
+        const song = await fetchApple(apple[1], country);
         return { matched: true, song };
       }
       return { matched: false, song: null };
@@ -380,7 +381,7 @@
       }
     }
 
-    function itunesJsonp(id) {
+    function itunesJsonp(id, country) {
       return new Promise((resolve, reject) => {
         const cb = `__itunes_cb_${Date.now()}_${Math.random().toString(36).slice(2)}`;
         const script = document.createElement('script');
@@ -395,23 +396,27 @@
         };
         window[cb] = (data) => { cleanup(); resolve(data); };
         script.onerror = () => { cleanup(); reject(new Error('script load failed')); };
-        script.src = `https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&entity=song&callback=${cb}`;
+        script.src = `https://itunes.apple.com/lookup?id=${encodeURIComponent(id)}&country=${encodeURIComponent(country)}&entity=song&callback=${cb}`;
         document.head.appendChild(script);
       });
     }
 
-    async function fetchApple(id) {
-      let data;
-      try {
-        data = await itunesJsonp(id);
-      } catch (e) {
-        console.error('[apple] JSONP failed', e);
-        setStatus('Network error reaching iTunes', true);
-        return null;
+    async function fetchApple(id, country) {
+      let t = null;
+      for (const c of new Set([country, 'us', 'jp', 'ca'])) {
+        let data;
+        try {
+          data = await itunesJsonp(id, c);
+        } catch (e) {
+          console.error('[apple] JSONP failed', c, e);
+          setStatus('Network error reaching iTunes', true);
+          return null;
+        }
+        t = (data.results && data.results.find(r => r.kind === 'song')) || data.results?.[0];
+        if (t) break;
       }
-      const t = (data.results && data.results.find(r => r.kind === 'song')) || data.results?.[0];
       if (!t) {
-        console.warn('[apple] no results for id', id, data);
+        console.warn('[apple] no results for id', id);
         setStatus('Track not in iTunes catalog (Apple Music exclusive?)', true);
         return null;
       }
