@@ -241,15 +241,25 @@ async function startScanner() {
   scan();
 }
 
+/** Returns the centred region of the video frame that the widget shows. */
+function visibleRect() {
+  const { videoWidth: vw, videoHeight: vh } = video;
+  const aspect = widget.clientWidth / widget.clientHeight;
+  const w = Math.round(Math.min(vw, vh * aspect));
+  const h = Math.round(Math.min(vh, vw / aspect));
+  return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+}
+
 function scan() {
   if (state !== "scanning") return;
   if (video.readyState >= 2) {
-    const side = Math.min(video.videoWidth, video.videoHeight);
-    frame.width = frame.height = side;
-    frameCtx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, side, side);
+    const { x, y, w, h } = visibleRect();
+    frame.width = w;
+    frame.height = h;
+    frameCtx.drawImage(video, x, y, w, h, 0, 0, w, h);
     const info = {};
-    const result = decode(frameCtx.getImageData(0, 0, side, side), info);
-    if (DEBUG) showDiagnostics(info, side);
+    const result = decode(frameCtx.getImageData(0, 0, w, h), info);
+    if (DEBUG) showDiagnostics(info);
     if (result) {
       onCard(result.payload);
       return;
@@ -279,9 +289,8 @@ async function focusAt(event) {
     setStatus("This camera doesn't support tap to focus");
     return;
   }
-  const { videoWidth: w, videoHeight: h } = video;
-  const side = Math.min(w, h);
-  const point = { x: ((w - side) / 2 + u * side) / w, y: ((h - side) / 2 + v * side) / h };
+  const { x, y, w, h } = visibleRect();
+  const point = { x: (x + u * w) / video.videoWidth, y: (y + v * h) / video.videoHeight };
   try {
     await track.applyConstraints({
       advanced: [{ pointsOfInterest: [point], focusMode: modes.includes("single-shot") ? "single-shot" : "continuous" }],
@@ -293,8 +302,9 @@ async function focusAt(event) {
 
 widget.addEventListener("click", focusAt);
 
-function showDiagnostics(info, side) {
-  overlay.width = overlay.height = side;
+function showDiagnostics(info) {
+  overlay.width = frame.width;
+  overlay.height = frame.height;
   const ctx = overlay.getContext("2d");
   ctx.lineWidth = Math.max(2, side / 300);
   for (const f of info.finders) {
@@ -305,9 +315,9 @@ function showDiagnostics(info, side) {
   }
   const parts = [`${video.videoWidth}x${video.videoHeight}`, `finders ${info.finders.length}`];
   if (info.triple) {
-    parts.push(`${info.unit.toFixed(1)} px/module`, `size ~${info.estimate.toFixed(0)}`);
+    parts.push(`${info.unit.toFixed(1)} px/module`, `~${info.estimate.cols.toFixed(0)}x${info.estimate.rows.toFixed(0)}`);
     const best = info.candidates.reduce((a, b) => (b.calibration > a.calibration ? b : a), info.candidates[0]);
-    if (best) parts.push(`n ${best.n} align ${best.aligned ? "yes" : "no"} cal ${best.calibration.toFixed(2)}`);
+    if (best) parts.push(`${best.cols}x${best.rows} align ${best.aligned ? "yes" : "no"} cal ${best.calibration.toFixed(2)}`);
     if (info.blocks) parts.push(`RS ${info.blocks.failed}/${info.blocks.total} failed`);
   } else {
     parts.push("no triple");

@@ -3,7 +3,7 @@
  * blue, black) 2D code produced by scripts/cqr.py.
  *
  * decode(image) takes an RGBA image ({data, width, height}, as from
- * CanvasRenderingContext2D.getImageData) and returns {payload, size} or null.
+ * CanvasRenderingContext2D.getImageData) and returns {payload, rows, cols} or null.
  */
 
 const WHITE = 0;
@@ -15,6 +15,7 @@ const BLACK_CHROMA = 0.25;
 const ALIGNMENT_CONTRAST = 0.3;
 const MIN_SIZE = 25;
 const MAX_BLOCK = 255;
+const MAX_ASPECT = 3;
 
 const EXP = new Uint8Array(512);
 const LOG = new Uint8Array(256);
@@ -99,15 +100,15 @@ export function rsCorrect(cw, nsym) {
   return found === len;
 }
 
-function isReserved(n, r, c) {
-  if ((r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8)) return true;
+function isReserved(rows, cols, r, c) {
+  if ((r < 8 && c < 8) || (r < 8 && c >= cols - 8) || (r >= rows - 8 && c < 8)) return true;
   if (r === 6 || c === 6) return true;
-  return r >= n - 9 && r < n - 4 && c >= n - 9 && c < n - 4;
+  return r >= rows - 9 && r < rows - 4 && c >= cols - 9 && c < cols - 4;
 }
 
-function dataPositions(n) {
+function dataPositions(rows, cols) {
   const out = [];
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (!isReserved(n, r, c)) out.push([r, c]);
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (!isReserved(rows, cols, r, c)) out.push([r, c]);
   return out;
 }
 
@@ -264,7 +265,7 @@ function findFinders(mask, width, height) {
     .slice(0, 12);
 }
 
-/** Picks the three finders that best form a right isosceles triangle, as [TL, TR, BL]. */
+/** Picks the three finders that best form a right triangle, as [TL, TR, BL]. */
 function pickTriple(finders) {
   let best = null;
   for (let i = 0; i < finders.length; i++) {
@@ -278,10 +279,8 @@ function pickTriple(finders) {
         const hyp = sides.indexOf(Math.max(...sides));
         const legs = sides.filter((_, idx) => idx !== hyp);
         const unit = sizes.reduce((a, b) => a + b, 0) / 3;
-        if (Math.min(...legs) < 15 * unit) continue;
-        const score =
-          Math.abs(legs[0] - legs[1]) / Math.max(...legs) +
-          Math.abs(sides[hyp] ** 2 - legs[0] ** 2 - legs[1] ** 2) / sides[hyp] ** 2;
+        if (Math.min(...legs) < 15 * unit || Math.max(...legs) > MAX_ASPECT * Math.min(...legs)) continue;
+        const score = Math.abs(sides[hyp] ** 2 - legs[0] ** 2 - legs[1] ** 2) / (2 * legs[0] * legs[1]);
         if (!best || score < best.score) best = { score, pts, hyp };
       }
     }
@@ -328,11 +327,12 @@ function homography(src, dst) {
  * the white ring must be brighter than the black ring around it, and the core
  * somewhat darker than the white ring.
  */
-function findAlignment({ value, whiteAt }, width, height, map, n) {
-  const g = n - 6.5;
-  const [px, py] = map(g, g);
-  const [ax, ay] = map(g + 1, g);
-  const [bx, by] = map(g, g + 1);
+function findAlignment({ value, whiteAt }, width, height, map, rows, cols) {
+  const gx = cols - 6.5;
+  const gy = rows - 6.5;
+  const [px, py] = map(gx, gy);
+  const [ax, ay] = map(gx + 1, gy);
+  const [bx, by] = map(gx, gy + 1);
   const ux = [ax - px, ay - py];
   const uy = [bx - px, by - py];
   const unit = Math.hypot(...ux);
@@ -365,7 +365,7 @@ function findAlignment({ value, whiteAt }, width, height, map, n) {
     return { best, at };
   };
 
-  const radius = Math.ceil(Math.max(10, 0.15 * n) * unit);
+  const radius = Math.ceil(Math.max(10, 0.15 * Math.max(rows, cols)) * unit);
   const step = Math.max(1, Math.floor(unit / 2));
   const coarse = [];
   for (let oy = -radius; oy <= radius; oy += step) for (let ox = -radius; ox <= radius; ox += step) coarse.push([ox, oy]);
@@ -413,13 +413,17 @@ function nearest(refs, rgb) {
 }
 
 /** Samples the calibration lines, returning per-colour references and how consistent they are. */
-function calibrate(sample, n) {
+function calibrate(sample, rows, cols) {
   const samples = [];
-  for (let i = 8; i < n - 8; i++) {
-    const label = (i - 8) % COLOURS;
-    for (const rgb of [sample(6, i), sample(i, 6)]) if (rgb) samples.push([label, rgb]);
+  for (let i = 8; i < cols - 8; i++) {
+    const rgb = sample(6, i);
+    if (rgb) samples.push([(i - 8) % COLOURS, rgb]);
   }
-  for (const [r, c, label] of [[3, 3, BLACK], [1, 3, WHITE], [3, n - 4, BLACK], [1, n - 4, WHITE], [n - 4, 3, BLACK], [n - 2, 3, WHITE]]) {
+  for (let i = 8; i < rows - 8; i++) {
+    const rgb = sample(i, 6);
+    if (rgb) samples.push([(i - 8) % COLOURS, rgb]);
+  }
+  for (const [r, c, label] of [[3, 3, BLACK], [1, 3, WHITE], [3, cols - 4, BLACK], [1, cols - 4, WHITE], [rows - 4, 3, BLACK], [rows - 2, 3, WHITE]]) {
     const rgb = sample(r, c);
     if (rgb) samples.push([label, rgb]);
   }
@@ -469,12 +473,20 @@ function readPayload(digits, info) {
   return new Uint8Array(message.slice(2, 2 + length));
 }
 
+/** Returns the sides 4k + 1 >= MIN_SIZE within slack modules of estimate. */
+function sidesNear(estimate, slack) {
+  const out = [];
+  const first = MIN_SIZE + 4 * Math.max(0, Math.ceil((estimate - slack - MIN_SIZE) / 4));
+  for (let n = first; n <= estimate + slack; n += 4) out.push(n);
+  return out;
+}
+
 /**
- * Decodes the CQR code in image, returning {payload, size} or null.
+ * Decodes the CQR code in image, returning {payload, rows, cols} or null.
  *
  * If info is given, it receives what each stage found: finders, the chosen
- * triple, the module size in pixels, the estimated grid size, each candidate
- * size tried with its alignment and calibration result, and the Reed-Solomon
+ * triple, the module size in pixels, the estimated grid shape, each candidate
+ * shape tried with its alignment and calibration result, and the Reed-Solomon
  * block failures of the last candidate read.
  */
 export function decode(image, info = {}) {
@@ -487,39 +499,49 @@ export function decode(image, info = {}) {
   if (!triple) return null;
   const [tl, tr, bl] = triple;
   const unit = (tl.size + tr.size + bl.size) / 3;
-  const estimate = (Math.hypot(tr.x - tl.x, tr.y - tl.y) + Math.hypot(bl.x - tl.x, bl.y - tl.y)) / (2 * unit) + 7;
+  // Each side is measured in the module size of its own finders, which corrects
+  // for the foreshortening of a tilted code.
+  const across = (2 * Math.hypot(tr.x - tl.x, tr.y - tl.y)) / (tl.size + tr.size);
+  const down = (2 * Math.hypot(bl.x - tl.x, bl.y - tl.y)) / (tl.size + bl.size);
+  const estimate = { cols: across + 7, rows: down + 7 };
   info.unit = unit;
   info.estimate = estimate;
   info.candidates = [];
 
+  const shapes = [];
+  for (const cols of sidesNear(estimate.cols, 8)) {
+    for (const rows of sidesNear(estimate.rows, 8)) shapes.push([rows, cols]);
+  }
+
   const candidates = [];
-  for (let n = MIN_SIZE + 4 * Math.max(0, Math.round((estimate - 8 - MIN_SIZE) / 4)); n <= estimate + 8; n += 4) {
-    const far = n - 3.5;
-    const src = [[3.5, 3.5], [far, 3.5], [3.5, far], [far, far]];
+  for (const [rows, cols] of shapes) {
+    const right = cols - 3.5;
+    const bottom = rows - 3.5;
+    const src = [[3.5, 3.5], [right, 3.5], [3.5, bottom], [right, bottom]];
     const affine = homography(src, [[tl.x, tl.y], [tr.x, tr.y], [bl.x, bl.y], [tr.x + bl.x - tl.x, tr.y + bl.y - tl.y]]);
     if (!affine) continue;
     let map = affine;
-    const align = findAlignment(light, width, height, affine, n);
+    const align = findAlignment(light, width, height, affine, rows, cols);
     if (align) {
-      const g = n - 6.5;
-      map = homography([[3.5, 3.5], [far, 3.5], [3.5, far], [g, g]], [[tl.x, tl.y], [tr.x, tr.y], [bl.x, bl.y], align]) || affine;
+      const g = [cols - 6.5, rows - 6.5];
+      map = homography([[3.5, 3.5], [right, 3.5], [3.5, bottom], g], [[tl.x, tl.y], [tr.x, tr.y], [bl.x, bl.y], align]) || affine;
     }
     const sample = sampler(image, map, unit);
-    const cal = calibrate(sample, n);
-    info.candidates.push({ n, aligned: Boolean(align), calibration: cal ? cal.score : 0 });
-    if (cal) candidates.push({ n, sample, cal });
+    const cal = calibrate(sample, rows, cols);
+    info.candidates.push({ rows, cols, aligned: Boolean(align), calibration: cal ? cal.score : 0 });
+    if (cal) candidates.push({ rows, cols, sample, cal });
   }
   candidates.sort((a, b) => b.cal.score - a.cal.score);
 
-  for (const { n, sample, cal } of candidates) {
-    const positions = dataPositions(n);
+  for (const { rows, cols, sample, cal } of candidates) {
+    const positions = dataPositions(rows, cols);
     const digits = new Uint8Array(positions.length);
     for (let i = 0; i < positions.length; i++) {
       const rgb = sample(positions[i][0], positions[i][1]);
       digits[i] = rgb ? nearest(cal.refs, rgb) : WHITE;
     }
     const payload = readPayload(digits, info);
-    if (payload) return { payload, size: n };
+    if (payload) return { payload, rows, cols };
   }
   return null;
 }
