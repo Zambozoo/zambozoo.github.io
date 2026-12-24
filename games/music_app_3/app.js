@@ -1,9 +1,9 @@
 import { readBarcodes } from "https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/es/reader/index.js";
+import { cardId } from "./card.js";
 
 const MANIFEST = "snippets.json";
-const CODE_PREFIX = "MC";
 const SCAN_INTERVAL_MS = 80;
-const READER_OPTIONS = { formats: ["Aztec"], tryHarder: true, maxNumberOfSymbols: 1 };
+const READER_OPTIONS = { formats: ["AztecCode"], tryHarder: true, maxNumberOfSymbols: 1 };
 
 const widget = document.getElementById("widget");
 const video = document.getElementById("camera");
@@ -130,13 +130,6 @@ function visibleRect() {
   return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
 }
 
-/** Parses a card code, returning its id or null if it is not a card. */
-function cardId(text) {
-  if (!text.startsWith(CODE_PREFIX)) return null;
-  const id = text.slice(CODE_PREFIX.length);
-  return /^\d+$/.test(id) ? String(Number(id)) : null;
-}
-
 async function scan() {
   if (state !== "scanning") return;
   if (video.readyState >= 2) {
@@ -146,7 +139,7 @@ async function scan() {
     frameCtx.drawImage(video, x, y, w, h, 0, 0, w, h);
     try {
       const [hit] = await readBarcodes(frameCtx.getImageData(0, 0, w, h), READER_OPTIONS);
-      const id = hit && cardId(hit.text);
+      const id = cardId(hit);
       if (id !== null && state === "scanning") {
         onCard(id);
         return;

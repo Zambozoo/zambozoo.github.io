@@ -20,7 +20,7 @@ globalThis.ImageData ??= class {
 const out = [];
 for (const { path, width, height } of JSON.parse(readFileSync(manifest, "utf8"))) {
   const image = new ImageData(new Uint8ClampedArray(readFileSync(path)), width, height);
-  const [hit] = await readBarcodes(image, { formats: ["Aztec"], tryHarder: true, maxNumberOfSymbols: 1 });
+  const [hit] = await readBarcodes(image, { formats: ["AztecCode"], tryHarder: true, maxNumberOfSymbols: 1 });
   out.push(hit ? hit.text : null);
 }
 console.log(JSON.stringify(out));

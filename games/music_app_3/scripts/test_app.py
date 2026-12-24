@@ -117,6 +117,24 @@ def test_cards(zxing: Path, tmp: Path) -> None:
     print(f"cards: US mini backs for ids 1-99999 read in all {len(conditions)} conditions")
 
 
+def test_card_id() -> None:
+    cases = [
+        (None, None), ({}, None), ({"text": ""}, None), ({"text": "hello"}, None), ({"text": "MC"}, None),
+        ({"text": "MC12a"}, None), ({"text": "MC-1"}, None), ({"text": "MC42"}, "42"), ({"text": "MC007"}, "7"),
+    ]
+    script = (
+        "import { cardId } from './card.js';"
+        "import { readFileSync } from 'node:fs';"
+        "console.log(JSON.stringify(JSON.parse(readFileSync(0, 'utf8')).map((h) => cardId(h ?? undefined))));"
+    )
+    out = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps([h for h, _ in cases]),
+                         cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True, check=True)
+    got = json.loads(out.stdout)
+    bad = [(h, want, g) for (h, want), g in zip(cases, got) if g != want]
+    assert not bad, bad
+    print(f"card ids: {len(cases)} cases ok, including no code found")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zxing", type=Path, required=True, help="installed zxing-wasm package directory")
@@ -125,6 +143,7 @@ def main() -> None:
         for name, test in (("ids", test_ids), ("bundle", test_bundle)):
             (Path(tmp) / name).mkdir()
             test(Path(tmp) / name)
+        test_card_id()
         test_cards(args.zxing, Path(tmp))
 
 

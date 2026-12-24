@@ -2,7 +2,7 @@
 // cache-first for the barcode reader and the song bundle, whose URLs change with
 // their contents. Caching a new bundle evicts the old ones.
 const CACHE = "music-app-3";
-const SHELL = ["./", "./index.html", "./app.js", "./snippets.json"];
+const SHELL = ["./", "./index.html", "./app.js", "./card.js", "./snippets.json"];
 const BUNDLE = /\/snippets\.[0-9a-f]+\.bin$/;
 
 self.addEventListener("install", (event) => {
