@@ -10,6 +10,8 @@ const PARAMS = new URLSearchParams(location.search);
 const DEBUG = PARAMS.has("debug");
 const FORCED_BACKEND = PARAMS.get("backend");
 const FORCED_THREADS = Number(PARAMS.get("threads")) || 0;
+const CRASHED_KEY = "music-app-2:crashed-backends";
+const PENDING_KEY = "music-app-2:pending-backend";
 
 const widget = document.getElementById("widget");
 const video = document.getElementById("camera");
@@ -33,6 +35,7 @@ let audioUrl = null;
 let modelFailed = false;
 let backend = "";
 let decodeSummary = "";
+let pendingTier = null;
 const session = loadModel().catch((e) => {
   modelFailed = true;
   console.error("[model]", e);
@@ -105,13 +108,56 @@ async function fetchBytes(url, onProgress) {
 }
 
 /**
- * Loads the decoder on the fastest available backend: WebGPU where the browser
- * has it, otherwise WebAssembly, multithreaded when the page is cross-origin
- * isolated.
+ * Returns the backend configurations to try, fastest first, skipping any that
+ * previously crashed the page.
+ */
+function backendTiers() {
+  const threads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+  if (FORCED_BACKEND || FORCED_THREADS) {
+    return [{ provider: FORCED_BACKEND || "wasm", threads: FORCED_THREADS || threads }];
+  }
+  const tiers = [];
+  if (navigator.gpu) tiers.push({ provider: "webgpu", threads });
+  if (threads > 1) tiers.push({ provider: "wasm", threads });
+  tiers.push({ provider: "wasm", threads: 1 });
+  if (PARAMS.has("reset")) localStorage.removeItem(CRASHED_KEY);
+  const crashed = JSON.parse(localStorage.getItem(CRASHED_KEY) || "[]");
+  const usable = tiers.filter((t) => !crashed.includes(tierKey(t)));
+  return usable.length ? usable : tiers.slice(-1);
+}
+
+function tierKey(tier) {
+  return `${tier.provider}-${tier.threads}`;
+}
+
+/**
+ * Marks the backend left pending by the previous load as crashed. A browser that
+ * kills the page for memory runs no handlers, so the marker survives only then.
+ */
+function recordCrash() {
+  const pending = localStorage.getItem(PENDING_KEY);
+  if (!pending) return;
+  const crashed = JSON.parse(localStorage.getItem(CRASHED_KEY) || "[]");
+  localStorage.setItem(CRASHED_KEY, JSON.stringify([...new Set([...crashed, pending])]));
+  localStorage.removeItem(PENDING_KEY);
+}
+
+const releaseTier = () => localStorage.removeItem(PENDING_KEY);
+addEventListener("pagehide", releaseTier);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") releaseTier();
+  else if (pendingTier) localStorage.setItem(PENDING_KEY, pendingTier);
+});
+
+/**
+ * Loads the decoder on the fastest backend that has not crashed this page
+ * before: WebGPU, then multithreaded WebAssembly, then single-threaded.
  */
 async function loadModel() {
   await serviceWorkerReady();
-  const gpu = FORCED_BACKEND ? FORCED_BACKEND === "webgpu" : Boolean(navigator.gpu);
+  recordCrash();
+  const tiers = backendTiers();
+  const gpu = tiers[0].provider === "webgpu";
   const step = (msg) => {
     console.info(`[model] ${msg}`);
     if (DEBUG && state === "scanning") setStatus(msg);
@@ -120,8 +166,7 @@ async function loadModel() {
   await loadScript(`${ORT_URL}${gpu ? "ort.webgpu.min.js" : "ort.min.js"}`);
   const ort = window.ort;
   ort.env.wasm.wasmPaths = ORT_URL;
-  ort.env.wasm.numThreads =
-    FORCED_THREADS || (self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1);
+  ort.env.wasm.numThreads = tiers[0].threads;
 
   let loaded = 0;
   const progress = (n) => {
@@ -132,17 +177,24 @@ async function loadModel() {
     [MODEL_FILE, ...MODEL_DATA].map((f) => fetchBytes(MODEL_DIR + f, progress)),
   );
   const externalData = MODEL_DATA.map((path, i) => ({ path, data: data[i] }));
-  for (const provider of gpu ? ["webgpu", "wasm"] : ["wasm"]) {
-    step(`creating ${provider} session (${ort.env.wasm.numThreads} thread(s), isolated: ${self.crossOriginIsolated})`);
+  // The thread count cannot change after the runtime starts, so the fallback keeps it.
+  const attempts = [tiers[0]];
+  if (gpu) attempts.push({ provider: "wasm", threads: tiers[0].threads });
+  for (const tier of attempts) {
+    const { provider } = tier;
+    step(`creating ${provider} session (${tier.threads} thread(s), isolated: ${self.crossOriginIsolated})`);
+    pendingTier = tierKey(tier);
+    localStorage.setItem(PENDING_KEY, pendingTier);
     try {
       const created = await ort.InferenceSession.create(model, { executionProviders: [provider], externalData });
-      backend = provider === "wasm" ? `wasm, ${ort.env.wasm.numThreads} thread(s)` : provider;
-      if (state === "scanning") setStatus(DEBUG ? `Decoder ready (${backend})` : "Point your camera at a card");
+      backend = provider === "wasm" ? `wasm, ${tier.threads} thread(s)` : provider;
+      if (state === "scanning") setStatus(DEBUG ? `Decoder ready (${backend}, skipped ${localStorage.getItem(CRASHED_KEY) || "none"})` : "Point your camera at a card");
       return created;
     } catch (e) {
       console.warn(`[model] ${provider} failed`, e);
     }
   }
+  releaseTier();
   throw new Error("no backend could load the decoder");
 }
 
@@ -302,8 +354,11 @@ async function onCard(payload) {
     decodeSummary = `${(pcm.data.length / SAMPLE_RATE).toFixed(1)} s decoded in ${((performance.now() - started) / 1000).toFixed(1)} s (${backend})`;
     console.info(`[decode] ${decodeSummary}`);
     audioUrl = URL.createObjectURL(toWav(pcm.data, SAMPLE_RATE));
+    pendingTier = null;
+    releaseTier();
   } catch (e) {
     console.error("[decode]", e);
+    releaseTier();
     setStatus("Could not decode this card", true);
     controls.classList.add("active");
     replayButton.disabled = true;
