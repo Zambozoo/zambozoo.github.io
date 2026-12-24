@@ -197,7 +197,7 @@ async function onCard(id) {
   const songs = await bundle;
   const clip = songs && songs.clips[id];
   if (!clip) {
-    setStatus(songs ? "This card isn't in the song list" : "Could not download the songs", true);
+    setStatus(songs ? `Card ${id} isn't in the song list` : "Could not download the songs", true);
     controls.classList.add("active");
     replayButton.disabled = true;
     return;
