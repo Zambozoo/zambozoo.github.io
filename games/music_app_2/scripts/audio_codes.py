@@ -59,8 +59,9 @@ def unpack(data: bytes, bits: int) -> np.ndarray:
     return (flat[: n * bits].reshape(n, bits).astype(np.int64) << np.arange(bits)).sum(axis=1)
 
 
-def load_audio(path: Path, sample_rate: int, start: float, seconds: float) -> np.ndarray:
-    """Decode path to mono float32 at sample_rate and return the requested window."""
+def load_audio(path: Path, sample_rate: int, start: float, seconds: float | None) -> np.ndarray:
+    """Decode path to mono float32 at sample_rate and return the requested window,
+    running to the end when seconds is None."""
     with tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "audio.wav"
         subprocess.run(
@@ -72,4 +73,4 @@ def load_audio(path: Path, sample_rate: int, start: float, seconds: float) -> np
     if sr != sample_rate:
         raise ValueError(f"afconvert produced {sr} Hz")
     first = int(start * sample_rate)
-    return audio[first : first + int(seconds * sample_rate)]
+    return audio[first : None if seconds is None else first + int(seconds * sample_rate)]

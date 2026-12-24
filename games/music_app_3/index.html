@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f0f1e">
+  <title>Music Card Game</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at top, #1f2544 0%, #0f0f1e 100%);
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .app {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 18px;
+    }
+    header {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    header h1 {
+      font-size: 1.3rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    header p {
+      font-size: 0.85rem;
+      opacity: 0.6;
+    }
+    .widget {
+      position: relative;
+      width: min(100%, 62vh);
+      align-self: center;
+      aspect-ratio: 1 / 1;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #000;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5);
+    }
+    .widget video,
+    .widget canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    #snapshot {
+      display: none;
+      filter: blur(28px) brightness(0.65) saturate(1.2);
+      transform: scale(1.15);
+    }
+    .start-button {
+      position: absolute;
+      inset: 0;
+      border: none;
+      background: transparent;
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .start-button[hidden] { display: none; }
+    .focus-ring {
+      position: absolute;
+      width: 64px;
+      height: 64px;
+      margin: -32px 0 0 -32px;
+      border: 2px solid #ffd54a;
+      border-radius: 50%;
+      pointer-events: none;
+      animation: focus 0.8s ease-out forwards;
+    }
+    @keyframes focus {
+      from { transform: scale(1.6); opacity: 1; }
+      to { transform: scale(1); opacity: 0; }
+    }
+    .widget.loaded video { opacity: 0; }
+    .widget.loaded .guide { display: none; }
+    .widget.loaded #snapshot { display: block; }
+    .guide {
+      position: absolute;
+      inset: 25%;
+      border: 2px solid rgba(255, 255, 255, 0.6);
+      border-radius: 12px;
+      pointer-events: none;
+    }
+    .play-button {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.95);
+      border: none;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: #0f0f1e;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+      transition: transform 0.15s ease, background 0.2s ease;
+    }
+    .widget.loaded .play-button { display: flex; }
+    .play-button:hover { background: #fff; }
+    .play-button:active { transform: translate(-50%, -50%) scale(0.94); }
+    .play-button svg { width: 32px; height: 32px; }
+    .play-button[data-playing="true"] svg.icon-play { display: none; }
+    .play-button[data-playing="false"] svg.icon-pause { display: none; }
+    .controls {
+      display: flex;
+      gap: 12px;
+      visibility: hidden;
+    }
+    .controls.active { visibility: visible; }
+    .controls button {
+      flex: 1;
+      padding: 16px;
+      border-radius: 14px;
+      border: none;
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, filter 0.2s ease;
+    }
+    .controls button:hover { filter: brightness(1.1); }
+    .controls button:active { transform: scale(0.98); }
+    #replay-button { background: rgba(255, 255, 255, 0.12); }
+    #scan-button { background: linear-gradient(135deg, #e94560 0%, #c93353 100%); }
+    .status {
+      min-height: 1.2em;
+      text-align: center;
+      font-size: 0.85rem;
+      opacity: 0.65;
+    }
+    .status.error { color: #ff8a8a; opacity: 0.9; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Music Card Game</h1>
+      <p>Scan the code on the back of a card</p>
+    </header>
+
+    <div class="widget" id="widget">
+      <video id="camera" autoplay playsinline muted></video>
+      <canvas id="snapshot"></canvas>
+      <div class="guide"></div>
+      <button class="start-button" id="start-button">Tap to start camera</button>
+      <button class="play-button" id="play-button" data-playing="false" aria-label="Play">
+        <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+    </div>
+
+    <div class="controls" id="controls">
+      <button id="replay-button">Replay</button>
+      <button id="scan-button">Scan</button>
+    </div>
+
+    <div class="status" id="status"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

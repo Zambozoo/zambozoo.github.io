@@ -7,6 +7,7 @@ count whose codes fit in the file.
 """
 
 import argparse
+import json
 import math
 import sys
 from pathlib import Path
@@ -24,6 +25,7 @@ def main() -> int:
     parser.add_argument("src", type=Path, help="directory of audio previews")
     parser.add_argument("dst", type=Path, help="directory to write packed codes to")
     parser.add_argument("--start", type=float, default=0.0, help="window start in seconds")
+    parser.add_argument("--starts", type=Path, help="JSON of per-file window starts from pick_windows.py, overriding --start")
     parser.add_argument("--seconds", type=float, default=15.0, help="window length in seconds")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--wav-dir", type=Path, help="also write SNAC reconstructions here")
@@ -41,6 +43,7 @@ def main() -> int:
     if args.wav_dir:
         args.wav_dir.mkdir(parents=True, exist_ok=True)
 
+    starts = json.loads(args.starts.read_text()) if args.starts else {}
     failures = 0
     sizes: list[int] = []
     for src in sorted(p for p in args.src.iterdir() if p.suffix.lower() in AUDIO_SUFFIXES):
@@ -48,7 +51,7 @@ def main() -> int:
         if dst.exists():
             continue
         try:
-            audio = load_audio(src, model.sampling_rate, args.start, args.seconds)
+            audio = load_audio(src, model.sampling_rate, starts.get(src.stem, args.start), args.seconds)
             if audio.size < block:
                 raise ValueError("preview shorter than one SNAC block")
             audio = audio[: audio.size // block * block]
