@@ -1,0 +1,17 @@
+.venv/
+.claude/
+__pycache__/
+
+previews/
+sample/
+photos/
+listen/
+levels/
+codes*/
+recon*/
+cqr_*/
+
+models/*
+!models/snac_decoder.onnx
+!models/snac_decoder.0.data
+!models/snac_decoder.1.data
