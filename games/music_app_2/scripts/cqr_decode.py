@@ -14,7 +14,7 @@ NODE_RUNNER = Path(__file__).with_name("cqr_node.mjs")
 
 
 def decode_images(images: list[np.ndarray]) -> list[dict]:
-    """Decode RGB images with cqr.js, returning {payload: bytes | None, size, ms} per image."""
+    """Decode RGB images with cqr.js, returning {payload: bytes | None, rows, cols, ms} per image."""
     with tempfile.TemporaryDirectory() as tmp:
         cases = []
         for i, rgb in enumerate(images):
@@ -51,7 +51,7 @@ def main() -> int:
             if payload != expected:
                 failures += 1
                 status = "DIFF"
-        print(f"{status} {path.name}: {len(payload)} bytes, size {result['size']} ({result['ms']:.0f} ms)")
+        print(f"{status} {path.name}: {len(payload)} bytes, {result['rows']}x{result['cols']} ({result['ms']:.0f} ms)")
     return 1 if failures else 0
 
 

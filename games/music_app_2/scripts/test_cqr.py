@@ -11,6 +11,7 @@ import cqr
 from cqr_decode import decode_images
 
 ROOT = Path(__file__).resolve().parent.parent
+CARD = 88 / 63
 
 
 def photo(
@@ -23,17 +24,18 @@ def photo(
     gradient: float = 0.0,
     noise: float = 0.0,
     jpeg: int = 0,
-    canvas: tuple[int, int] = (1280, 960),
+    canvas: tuple[int, int] = (960, 1280),
     fill: float = 0.75,
 ) -> np.ndarray:
     """Simulate a phone photo of image: warp onto a background, then degrade it."""
     w, h = canvas
-    side = fill * min(w, h)
+    scale = fill * min(w / image.shape[1], h / image.shape[0])
+    half = np.array([image.shape[1], image.shape[0]]) * scale / 2
     centre = np.array([w / 2, h / 2])
-    corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], dtype=np.float64) * side / 2
+    corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], dtype=np.float64) * half
     theta = np.deg2rad(angle)
     rot = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
-    dst = corners @ rot.T + centre + rng.uniform(-tilt, tilt, (4, 2)) * side
+    dst = corners @ rot.T + centre + rng.uniform(-tilt, tilt, (4, 2)) * half.min() * 2
     src = np.array([[0, 0], [image.shape[1], 0], [image.shape[1], image.shape[0]], [0, image.shape[0]]], dtype=np.float64)
     warp = cv2.getPerspectiveTransform(src.astype(np.float32), dst.astype(np.float32))
     out = cv2.warpPerspective(image, warp, (w, h), flags=cv2.INTER_AREA, borderValue=(120, 100, 80)).astype(np.float64)
@@ -76,9 +78,11 @@ def test_reed_solomon() -> None:
     print(f"reed-solomon: {len(results)} cases ok")
 
 
-def check(name: str, images: list[np.ndarray], payloads: list[bytes]) -> None:
+def check(name: str, images: list[np.ndarray], payloads: list[bytes], shapes: list[tuple[int, int]] | None = None) -> None:
     results = decode_images(images)
     bad = [i for i, (r, p) in enumerate(zip(results, payloads)) if r["payload"] != p]
+    if shapes:
+        bad += [i for i, (r, s) in enumerate(zip(results, shapes)) if (r.get("rows"), r.get("cols")) != s and i not in bad]
     ms = max(r["ms"] for r in results)
     assert not bad, f"{name}: cases {bad} failed"
     print(f"{name}: {len(images)} ok, slowest {ms:.0f} ms")
@@ -90,14 +94,20 @@ def main() -> None:
     rng = np.random.default_rng(1)
     payloads = [rng.integers(0, 256, n).astype(np.uint8).tobytes() for n in (1, 300, 1440, 2340, 2790)]
     for p in payloads:
-        print(f"{len(p)} bytes -> size {cqr.size_for(len(p))}")
+        print(f"{len(p)} bytes -> square {cqr.shape_for(len(p))}, card {cqr.shape_for(len(p), CARD)}")
     renders = [cqr.render(cqr.encode(p), 8) for p in payloads]
-    check("clean render", renders, payloads)
+    check("clean square", renders, payloads)
+
+    shapes = [(25, 25), (45, 25), (25, 49), (29, 57), (113, 77)]
+    grids = [cqr.encode(payloads[0], s) for s in shapes]
+    check("clean shapes", [cqr.render(g, 6) for g in grids], [payloads[0]] * len(grids), shapes)
+    cards = [cqr.encode(p, aspect=CARD) for p in payloads]
+    check("clean card", [cqr.render(g, 8) for g in cards], payloads, [g.shape for g in cards])
 
     damaged = []
     for p in payloads[1:]:
-        grid = cqr.encode(p)
-        positions = cqr.data_positions(grid.shape[0])
+        grid = cqr.encode(p, aspect=CARD)
+        positions = cqr.data_positions(grid.shape)
         hit = positions[rng.choice(len(positions), len(positions) // 100, replace=False)]
         shift = rng.integers(1, cqr.COLOURS, len(hit))
         grid[hit[:, 0], hit[:, 1]] = (grid[hit[:, 0], hit[:, 1]] + shift) % cqr.COLOURS
@@ -105,7 +115,6 @@ def main() -> None:
     check("1% modules wrong", damaged, payloads[1:])
 
     p = payloads[3]
-    image = renders[3]
     conditions = {
         "rotated 90/180/270/17": [dict(angle=a) for a in (90, 180, 270, 17)],
         "perspective": [dict(tilt=0.04), dict(tilt=0.07, angle=-8)],
@@ -114,8 +123,9 @@ def main() -> None:
         "noise + jpeg": [dict(noise=6, jpeg=70)],
         "combined": [dict(angle=7, tilt=0.03, blur=1.0, cast=(0.95, 0.9, 0.75), gradient=0.3, noise=4, jpeg=80)],
     }
-    for name, cases in conditions.items():
-        check(name, [photo(image, rng, **c) for c in cases], [p] * len(cases))
+    for shape, image in (("square", renders[3]), ("card", cqr.render(cards[3], 8))):
+        for name, cases in conditions.items():
+            check(f"{shape} {name}", [photo(image, rng, **c) for c in cases], [p] * len(cases))
 
 
 if __name__ == "__main__":

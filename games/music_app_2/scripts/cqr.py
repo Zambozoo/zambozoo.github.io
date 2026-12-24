@@ -1,15 +1,16 @@
-"""CQR: a square eight-colour 2D code printable with solid CMYK inks.
+"""CQR: a rectangular eight-colour 2D code printable with solid CMYK inks.
 
 The palette is white, cyan, magenta, yellow, red (M+Y), green (C+Y), blue (C+M)
 and black, so each module holds 3 bits.
 
-Layout of an N x N grid, N = 4k + 1 >= 25, with modules indexed (row, col):
+Layout of an H x W grid (rows x columns), each side 4k + 1 >= 25, with modules
+indexed (row, col):
 
 - Finder patterns (7x7: black ring, white ring, 3x3 black core) in the top-left,
   top-right and bottom-left corners, each bordered by a one-module white separator.
 - Calibration lines: row 6 and column 6 between the separators cycle through the
   palette, module i holding colour (i - 8) % 8.
-- An alignment pattern (5x5: black ring, white ring, black core) centred on (N-7, N-7).
+- An alignment pattern (5x5: black ring, white ring, black core) centred on (H-7, W-7).
 - Every other module holds data, read row-major.
 
 The payload is prefixed with its 16-bit big-endian length, zero padded, and split
@@ -39,6 +40,7 @@ COLOURS = len(PALETTE)
 BITS_PER_MODULE = 3
 MIN_SIZE = 25
 MAX_BLOCK = 255
+QUIET = 3
 
 _EXP = [0] * 512
 _LOG = [0] * 256
@@ -75,22 +77,26 @@ def rs_encode(msg: bytes, nsym: int) -> bytes:
     return bytes(msg) + bytes(out[len(msg) :])
 
 
-def reserved(n: int) -> np.ndarray:
-    mask = np.zeros((n, n), dtype=bool)
-    mask[:8, :8] = mask[:8, n - 8 :] = mask[n - 8 :, :8] = True
+Shape = tuple[int, int]
+
+
+def reserved(shape: Shape) -> np.ndarray:
+    h, w = shape
+    mask = np.zeros(shape, dtype=bool)
+    mask[:8, :8] = mask[:8, w - 8 :] = mask[h - 8 :, :8] = True
     mask[6, :] = mask[:, 6] = True
-    mask[n - 9 : n - 4, n - 9 : n - 4] = True
+    mask[h - 9 : h - 4, w - 9 : w - 4] = True
     return mask
 
 
-def data_positions(n: int) -> np.ndarray:
+def data_positions(shape: Shape) -> np.ndarray:
     """Return (row, col) of every data module in reading order."""
-    return np.argwhere(~reserved(n))
+    return np.argwhere(~reserved(shape))
 
 
-def capacity(n: int) -> int:
-    """Return the codeword capacity in bytes of an N x N grid."""
-    return len(data_positions(n)) * BITS_PER_MODULE // 8
+def capacity(shape: Shape) -> int:
+    """Return the codeword capacity in bytes of a grid of shape (rows, cols)."""
+    return len(data_positions(shape)) * BITS_PER_MODULE // 8
 
 
 def block_layout(codewords: int) -> tuple[list[int], int]:
@@ -100,16 +106,21 @@ def block_layout(codewords: int) -> tuple[list[int], int]:
     return [base + (i < extra) for i in range(count)], 2 * ((base + 5) // 10)
 
 
-def payload_capacity(n: int) -> int:
-    sizes, nsym = block_layout(capacity(n))
+def payload_capacity(shape: Shape) -> int:
+    sizes, nsym = block_layout(capacity(shape))
     return sum(s - nsym for s in sizes) - 2
 
 
-def size_for(length: int) -> int:
-    n = MIN_SIZE
-    while payload_capacity(n) < length:
-        n += 4
-    return n
+def shape_for(length: int, aspect: float = 1.0) -> Shape:
+    """Return the smallest (rows, cols) holding length bytes whose rendered
+    image, quiet zone included, is about aspect times as tall as it is wide."""
+    w = MIN_SIZE
+    while True:
+        rows = aspect * (w + 2 * QUIET) - 2 * QUIET
+        h = max(MIN_SIZE, 4 * round((rows - 1) / 4) + 1)
+        if payload_capacity((h, w)) >= length:
+            return h, w
+        w += 4
 
 
 def whitening(count: int) -> np.ndarray:
@@ -121,15 +132,18 @@ def whitening(count: int) -> np.ndarray:
     return out
 
 
-def encode(payload: bytes, n: int | None = None) -> np.ndarray:
-    """Return the N x N grid of palette indices encoding payload."""
-    n = n or size_for(len(payload))
-    if (n - 1) % 4 or n < MIN_SIZE:
-        raise ValueError(f"size {n} is not 4k + 1 >= {MIN_SIZE}")
-    if len(payload) > payload_capacity(n):
-        raise ValueError(f"{len(payload)} bytes exceeds the {payload_capacity(n)} byte capacity of size {n}")
+def encode(payload: bytes, shape: Shape | None = None, aspect: float = 1.0) -> np.ndarray:
+    """Return the grid of palette indices encoding payload.
 
-    sizes, nsym = block_layout(capacity(n))
+    shape is (rows, cols); by default it is the smallest of the given aspect that fits.
+    """
+    h, w = shape or shape_for(len(payload), aspect)
+    if any((side - 1) % 4 or side < MIN_SIZE for side in (h, w)):
+        raise ValueError(f"shape {h}x{w} sides are not 4k + 1 >= {MIN_SIZE}")
+    if len(payload) > payload_capacity((h, w)):
+        raise ValueError(f"{len(payload)} bytes exceeds the {payload_capacity((h, w))} byte capacity of {h}x{w}")
+
+    sizes, nsym = block_layout(capacity((h, w)))
     message = len(payload).to_bytes(2, "big") + payload
     message += bytes(sum(sizes) - len(sizes) * nsym - len(message))
     blocks, offset = [], 0
@@ -143,24 +157,26 @@ def encode(payload: bytes, n: int | None = None) -> np.ndarray:
     digits = bits.reshape(-1, BITS_PER_MODULE) @ (1 << np.arange(BITS_PER_MODULE - 1, -1, -1))
     digits ^= whitening(digits.size)
 
-    grid = np.full((n, n), WHITE, dtype=np.uint8)
-    positions = data_positions(n)[: digits.size]
+    grid = np.full((h, w), WHITE, dtype=np.uint8)
+    positions = data_positions((h, w))[: digits.size]
     grid[positions[:, 0], positions[:, 1]] = digits
 
-    for r0, c0 in ((0, 0), (0, n - 7), (n - 7, 0)):
+    for r0, c0 in ((0, 0), (0, w - 7), (h - 7, 0)):
         grid[r0 : r0 + 7, c0 : c0 + 7] = BLACK
         grid[r0 + 1 : r0 + 6, c0 + 1 : c0 + 6] = WHITE
         grid[r0 + 2 : r0 + 5, c0 + 2 : c0 + 5] = BLACK
-    a = n - 9
-    grid[a : a + 5, a : a + 5] = BLACK
-    grid[a + 1 : a + 4, a + 1 : a + 4] = WHITE
-    grid[a + 2, a + 2] = BLACK
-    for i in range(8, n - 8):
-        grid[6, i] = grid[i, 6] = (i - 8) % COLOURS
+    ar, ac = h - 9, w - 9
+    grid[ar : ar + 5, ac : ac + 5] = BLACK
+    grid[ar + 1 : ar + 4, ac + 1 : ac + 4] = WHITE
+    grid[ar + 2, ac + 2] = BLACK
+    for i in range(8, w - 8):
+        grid[6, i] = (i - 8) % COLOURS
+    for i in range(8, h - 8):
+        grid[i, 6] = (i - 8) % COLOURS
     return grid
 
 
-def render(grid: np.ndarray, module_px: int, quiet: int = 3) -> np.ndarray:
+def render(grid: np.ndarray, module_px: int, quiet: int = QUIET) -> np.ndarray:
     """Return an RGB image of grid with a white quiet zone of quiet modules."""
     padded = np.pad(grid, quiet, constant_values=WHITE)
     return np.kron(PALETTE[padded], np.ones((module_px, module_px, 1), dtype=np.uint8))

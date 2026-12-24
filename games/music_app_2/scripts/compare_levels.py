@@ -50,7 +50,7 @@ def main() -> int:
     for k in range(levels, 0, -1):
         codes = int(seconds * sr) // block * sum(lcm // s for s in model.vq_strides[:k])
         size = math.ceil(codes * bits / 8)
-        print(f"  {k} levels: {size} bytes, {cqr.size_for(size)}x{cqr.size_for(size)} CQR")
+        print(f"  {k} levels: {size} bytes, {"x".join(map(str, cqr.shape_for(size)[::-1]))} CQR")
 
     files = [f for p in args.src for f in (sorted(p.iterdir()) if p.is_dir() else [p])]
     args.out.mkdir(parents=True, exist_ok=True)
