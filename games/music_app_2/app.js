@@ -258,8 +258,14 @@ function scan() {
     frame.height = h;
     frameCtx.drawImage(video, x, y, w, h, 0, 0, w, h);
     const info = {};
-    const result = decode(frameCtx.getImageData(0, 0, w, h), info);
-    if (DEBUG) showDiagnostics(info);
+    let result = null;
+    try {
+      result = decode(frameCtx.getImageData(0, 0, w, h), info);
+      if (DEBUG) showDiagnostics(info);
+    } catch (e) {
+      console.error("[scan]", e);
+      if (DEBUG) setStatus(`Scan error: ${e.message}`, true);
+    }
     if (result) {
       onCard(result.payload);
       return;
@@ -306,7 +312,7 @@ function showDiagnostics(info) {
   overlay.width = frame.width;
   overlay.height = frame.height;
   const ctx = overlay.getContext("2d");
-  ctx.lineWidth = Math.max(2, side / 300);
+  ctx.lineWidth = Math.max(2, frame.width / 300);
   for (const f of info.finders) {
     ctx.strokeStyle = info.triple && info.triple.includes(f) ? "#3f3" : "#fa3";
     ctx.beginPath();
