@@ -364,7 +364,6 @@ async function onCard(payload) {
   snapshot.width = frame.width;
   snapshot.height = frame.height;
   snapshot.getContext("2d").drawImage(frame, 0, 0);
-  video.pause();
   widget.classList.add("loaded");
   playButton.style.visibility = "hidden";
   setStatus(modelFailed ? "Could not load the decoder" : "Decoding…", modelFailed);
