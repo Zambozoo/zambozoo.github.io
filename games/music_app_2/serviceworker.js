@@ -27,7 +27,8 @@ async function cacheFirst(request) {
 
 async function networkFirst(request) {
   try {
-    const response = await fetch(request);
+    // A navigation request cannot be re-issued with options, so fetch its URL.
+    const response = await fetch(request.url, { cache: "no-cache" });
     if (response.ok) (await caches.open(CACHE)).put(request, response.clone());
     return response;
   } catch (e) {
