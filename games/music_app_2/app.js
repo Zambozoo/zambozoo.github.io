@@ -327,7 +327,19 @@ function showDiagnostics(info) {
 
 saveFrameButton.hidden = !DEBUG;
 saveFrameButton.addEventListener("click", () => {
-  frame.toBlob((blob) => {
+  const { x, y, w, h } = visibleRect();
+  const shot = document.createElement("canvas");
+  shot.width = w;
+  shot.height = h;
+  const ctx = shot.getContext("2d");
+  ctx.drawImage(video, x, y, w, h, 0, 0, w, h);
+  ctx.strokeStyle = "#f0f";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(0.12 * w, 0.12 * h, 0.76 * w, 0.76 * h);
+  ctx.fillStyle = "#f0f";
+  ctx.font = `${Math.round(w / 30)}px sans-serif`;
+  ctx.fillText(`video ${video.videoWidth}x${video.videoHeight} widget ${widget.clientWidth}x${widget.clientHeight}`, 10, h - 10);
+  shot.toBlob((blob) => {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `frame-${Date.now()}.png`;
