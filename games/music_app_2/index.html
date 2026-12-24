@@ -44,9 +44,11 @@
     }
     .widget {
       position: relative;
-      width: min(100%, calc(62vh * 63 / 88));
+      --width: min(calc(100vw - 40px), 440px, calc(62vh * 63 / 88));
+      width: var(--width);
+      height: calc(var(--width) * 88 / 63);
+      flex: none;
       align-self: center;
-      aspect-ratio: 63 / 88;
       border-radius: 20px;
       overflow: hidden;
       background: #000;
