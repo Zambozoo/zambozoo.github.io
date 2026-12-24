@@ -35,7 +35,7 @@ def main() -> int:
         modules = cols + 2 * cqr.QUIET
         module_px = args.module_px
         if args.width_mm:
-            module_px = max(1, round(args.width_mm / 25.4 * args.dpi / modules))
+            module_px = max(1, int(args.width_mm / 25.4 * args.dpi / modules))
         image = Image.fromarray(cqr.render(grid, module_px))
         image.save(args.dst / f"{src.stem}.png", dpi=(args.dpi, args.dpi))
         mm = module_px / args.dpi * 25.4

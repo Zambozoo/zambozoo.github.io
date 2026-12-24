@@ -92,7 +92,7 @@ def main() -> None:
     test_reed_solomon()
 
     rng = np.random.default_rng(1)
-    payloads = [rng.integers(0, 256, n).astype(np.uint8).tobytes() for n in (1, 300, 1440, 2340, 2790)]
+    payloads = [rng.integers(0, 256, n).astype(np.uint8).tobytes() for n in (1, 300, 1440, 2340, 2790, 3510)]
     for p in payloads:
         print(f"{len(p)} bytes -> square {cqr.shape_for(len(p))}, card {cqr.shape_for(len(p), CARD)}")
     renders = [cqr.render(cqr.encode(p), 8) for p in payloads]
@@ -114,6 +114,7 @@ def main() -> None:
         damaged.append(cqr.render(grid, 8))
     check("1% modules wrong", damaged, payloads[1:])
 
+    rng = np.random.default_rng(2)
     p = payloads[3]
     conditions = {
         "rotated 90/180/270/17": [dict(angle=a) for a in (90, 180, 270, 17)],

@@ -24,7 +24,7 @@ def main() -> int:
     parser.add_argument("src", type=Path, help="directory of audio previews")
     parser.add_argument("dst", type=Path, help="directory to write packed codes to")
     parser.add_argument("--start", type=float, default=0.0, help="window start in seconds")
-    parser.add_argument("--seconds", type=float, default=10.0, help="window length in seconds")
+    parser.add_argument("--seconds", type=float, default=15.0, help="window length in seconds")
     parser.add_argument("--model", default=MODEL)
     parser.add_argument("--wav-dir", type=Path, help="also write SNAC reconstructions here")
     args = parser.parse_args()
