@@ -1,4 +1,4 @@
-"""Render a US mini card back PNG with an Aztec code for every card id in ids.json.
+"""Render a 600x825 px mini card back PNG with an Aztec code for every card id in ids.json.
 
 Each code holds the text MC<id>, which the app looks up in the song bundle.
 """
@@ -15,11 +15,16 @@ from PIL import Image, ImageDraw, ImageFont
 CODE_PREFIX = "MC"
 QUIET_MODULES = 2
 DPI = 300
-MINI_IN = (1.625, 2.5)
+MINI_IN = (1.75, 2.5)
 BLEED_IN = 0.125
 MARGIN_IN = 0.125
 TITLE_SCALE = 0.12
 FONT = Path(__file__).with_name("fonts") / "Lobster-Regular.ttf"
+
+
+def card_file(stem: str, face: str) -> str:
+    """Return the PNG name for the given face ("front" or "back") of the card stem."""
+    return f"{stem}[{face}].png"
 
 
 def render(card: int, module_px: int) -> np.ndarray:
@@ -30,7 +35,7 @@ def render(card: int, module_px: int) -> np.ndarray:
 
 
 def render_card(card: int, title: str, font: Path) -> Image.Image:
-    """Return the US mini card back for card: the code centred in the safe area
+    """Return the mini card back for card: the code centred in the safe area
     with title above it and, upside down, below it, laid out like the
     temporalize card backs."""
     width, height = (round((side + 2 * BLEED_IN) * DPI) for side in MINI_IN)
@@ -59,7 +64,7 @@ def main() -> int:
 
     args.dst.mkdir(parents=True, exist_ok=True)
     for stem, card in json.loads(args.ids.read_text()).items():
-        render_card(card, args.title, args.font).save(args.dst / f"{stem}.png")
+        render_card(card, args.title, args.font).save(args.dst / card_file(stem, "back"))
         print(f"{card:4d}  {stem}")
     return 0
 

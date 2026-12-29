@@ -1,4 +1,4 @@
-"""Tests for the bundle builder and Aztec cards.
+"""Tests for the bundle builder, Aztec card backs, card fronts, symbols and asset fetcher.
 
 Card codes are read back with zxing-wasm, the reader the app uses; pass its
 installed package directory with --zxing.
@@ -17,6 +17,10 @@ import numpy as np
 
 import aztec_cards
 import build_bundle
+import card_fronts
+import fetch_assets
+import symbols
+from PIL import Image
 
 NODE_RUNNER = Path(__file__).with_name("aztec_node.mjs")
 
@@ -109,12 +113,12 @@ def test_cards(zxing: Path, tmp: Path) -> None:
     }
     for card in (1, 42, 999, 99999):
         back = np.array(aztec_cards.render_card(card, "Anime-ster", aztec_cards.FONT))
-        assert back.shape == (825, 562), back.shape
+        assert back.shape == (825, 600), back.shape
         images = [photo(back, rng, **({"side": 900} | c)) for c in conditions.values()]
         texts = read_codes(zxing, images, tmp)
         bad = [name for name, text in zip(conditions, texts) if text != f"MC{card}"]
         assert not bad, f"card {card}: {bad} failed, read {texts}"
-    print(f"cards: US mini backs for ids 1-99999 read in all {len(conditions)} conditions")
+    print(f"cards: mini backs for ids 1-99999 read in all {len(conditions)} conditions")
 
 
 def test_card_id() -> None:
@@ -135,15 +139,96 @@ def test_card_id() -> None:
     print(f"card ids: {len(cases)} cases ok, including no code found")
 
 
+def test_entries() -> None:
+    entries = card_fronts.read_entries(card_fronts.ENTRIES)
+    ids = json.loads(Path(__file__).with_name("ids.json").read_text())
+    assert [e.stem for e in entries] == list(ids), "anime.tsv stems must match ids.json"
+    for line in ("a\t1999\tA\thttps://myanimelist.net/anime/1\tS\textra", "a\t1999\tA\thttps://example.com/1\tS",
+                 "a\tyear\tA\thttps://myanimelist.net/anime/1\tS"):
+        try:
+            card_fronts.parse_entry(line)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {line!r}")
+    assert card_fronts.parse_entry("a\t1999\tA\thttps://myanimelist.net/anime/42/A\tS").anime_id == "42"
+    print(f"entries: {len(entries)} match ids.json, bad lines rejected")
+
+
+def test_fronts() -> None:
+    entry = card_fronts.Entry("1999_A", 1999, "Anime With A Rather Long Title To Wrap", "https://myanimelist.net/anime/1", "Song")
+    other = card_fronts.Entry("2000_B", 2000, "B", "https://myanimelist.net/anime/2", "Song B")
+    art = Image.new("RGB", (300, 420), (10, 200, 30))
+    font = aztec_cards.FONT
+    front = np.array(card_fronts.render_front(entry, art, font, font))
+    assert front.shape == (825, 600, 3), front.shape
+    dark, _ = card_fronts.palette(entry)
+    assert tuple(front[0, 0]) == dark, front[0, 0]
+    assert tuple(front[412, 300]) == (10, 200, 30), front[412, 300]
+    assert np.array_equal(front, np.array(card_fronts.render_front(entry, art, font, font))), "not deterministic"
+    assert tuple(np.array(card_fronts.render_front(other, art, font, font))[0, 0]) != dark, "palette ignores entry"
+
+    printable = np.array(card_fronts.render_front(entry, art, font, font, printable=True))
+    assert tuple(printable[0, 0]) == (255, 255, 255), printable[0, 0]
+    r, g, b = printable[412, 300]
+    assert r == g == b, printable[412, 300]
+    assert aztec_cards.card_file("1999_A", "front") == "1999_A[front].png"
+    print("fronts: 600x825, art centred, stable per-entry palette, printable greyscale")
+
+
+def test_cover_url() -> None:
+    page = "https://myanimelist.net/anime/1/A"
+    cases = [
+        ('<img itemprop="image" data-src="/img/a.jpg" src="lazy.gif">', "https://myanimelist.net/img/a.jpg"),
+        ('<img src="x.jpg"><img itemprop="image" src="https://cdn.example/b.jpg">', "https://cdn.example/b.jpg"),
+        ('<meta property="og:image" content="https://cdn.example/og.jpg"><img src="x.jpg">', "https://cdn.example/og.jpg"),
+    ]
+    for html, want in cases:
+        got = fetch_assets.cover_url(page, html)
+        assert got == want, (html, got)
+    try:
+        fetch_assets.cover_url(page, "<img src='x.jpg'>")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted page without cover")
+    print(f"cover urls: {len(cases)} pages parsed, missing cover rejected")
+
+
+def test_symbols(font: Path) -> None:
+    for name, symbol in symbols.SYMBOLS.items():
+        img = np.array(symbols.render_symbol(symbol, font))
+        side = symbol.side
+        assert img.shape == (side, side), (name, img.shape)
+        assert img.min() == 0 and img[0, 0] == 255, name
+        rows, cols = np.nonzero(img < 128)
+        centre = ((rows.min() + rows.max()) / 2, (cols.min() + cols.max()) / 2)
+        assert all(abs(c - (side - 1) / 2) <= 2 for c in centre), (name, centre)
+        span = max(rows.max() - rows.min(), cols.max() - cols.min()) + 1
+        assert abs(span - (side - 2 * symbols.INSET_PX)) <= 4, (name, span)
+        assert min(rows.min(), cols.min(), side - 1 - rows.max(), side - 1 - cols.max()) >= symbols.INSET_PX - 1, name
+    try:
+        symbols.render_symbol(symbols.Symbol(225, (("歌", 0, 0), (symbols.MISSING, 1, 0))), font)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("rendered a missing glyph")
+    print(f"symbols: {', '.join(symbols.SYMBOLS)} centred and sized, missing glyph rejected")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zxing", type=Path, required=True, help="installed zxing-wasm package directory")
+    parser.add_argument("--symbol-font", type=Path, default=symbols.FONT, help="font with the 歌 and ♪ symbols")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         for name, test in (("ids", test_ids), ("bundle", test_bundle)):
             (Path(tmp) / name).mkdir()
             test(Path(tmp) / name)
         test_card_id()
+        test_entries()
+        test_fronts()
+        test_cover_url()
+        test_symbols(args.symbol_font)
         test_cards(args.zxing, Path(tmp))
 
 
