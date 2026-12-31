@@ -1,4 +1,4 @@
-"""Tests for the bundle builder, Aztec card backs, card fronts, symbols and asset fetcher.
+"""Tests for the bundle builder, Aztec card backs, card fronts, symbols, print sheets and asset fetcher.
 
 Card codes are read back with zxing-wasm, the reader the app uses; pass its
 installed package directory with --zxing.
@@ -6,10 +6,12 @@ installed package directory with --zxing.
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 import cv2
@@ -19,6 +21,7 @@ import aztec_cards
 import build_bundle
 import card_fronts
 import fetch_assets
+import print_sheet
 import symbols
 from PIL import Image
 
@@ -154,24 +157,43 @@ def test_entries() -> None:
     print(f"entries: {len(entries)} match ids.json, bad lines rejected")
 
 
-def test_fronts() -> None:
+def test_fronts(icons: tuple[card_fronts.Icon, card_fronts.Icon]) -> None:
     entry = card_fronts.Entry("1999_A", 1999, "Anime With A Rather Long Title To Wrap", "https://myanimelist.net/anime/1", "Song")
     other = card_fronts.Entry("2000_B", 2000, "B", "https://myanimelist.net/anime/2", "Song B")
     art = Image.new("RGB", (300, 420), (10, 200, 30))
     font = aztec_cards.FONT
-    front = np.array(card_fronts.render_front(entry, art, font, font))
+    front = np.array(card_fronts.render_front(entry, art, font, font, icons=icons))
     assert front.shape == (825, 600, 3), front.shape
     dark, _ = card_fronts.palette(entry)
     assert tuple(front[0, 0]) == dark, front[0, 0]
     assert tuple(front[412, 300]) == (10, 200, 30), front[412, 300]
-    assert np.array_equal(front, np.array(card_fronts.render_front(entry, art, font, font))), "not deterministic"
-    assert tuple(np.array(card_fronts.render_front(other, art, font, font))[0, 0]) != dark, "palette ignores entry"
+    assert np.array_equal(front, np.array(card_fronts.render_front(entry, art, font, font, icons=icons))), "not deterministic"
+    assert tuple(np.array(card_fronts.render_front(other, art, font, font, icons=icons))[0, 0]) != dark, "palette ignores entry"
 
-    printable = np.array(card_fronts.render_front(entry, art, font, font, printable=True))
+    printable = np.array(card_fronts.render_front(entry, art, font, font, printable=True, icons=icons))
     assert tuple(printable[0, 0]) == (255, 255, 255), printable[0, 0]
     r, g, b = printable[412, 300]
     assert r == g == b, printable[412, 300]
+    side = card_fronts.layout()[2]
+    frame = np.array(card_fronts.render_art(art, (0, 0, 0), (255, 255, 255)))
+    assert frame.shape == (side, side, 3), frame.shape
+    assert tuple(frame[0, 0]) == (255, 255, 255) and tuple(frame[side // 2, 2]) == (0, 0, 0), "frame not drawn"
+    top, left = (825 - side) // 2, (600 - side) // 2
+    _, light = card_fronts.palette(entry)
+    assert np.array_equal(front[top : top + side, left : left + side],
+                          np.array(card_fronts.render_art(art, light, dark))), "front art differs from frame"
+    blank = np.array(card_fronts.render_front(entry, None, font, font, icons=icons))
+    assert tuple(blank[412, 300]) == card_fronts.BLANK, blank[412, 300]
+    assert np.array_equal(blank[:200], front[:200]), "blank art changed the header"
     assert aztec_cards.card_file("1999_A", "front") == "1999_A[front].png"
+    for icon in icons:
+        assert card_fronts.has_glyph(icon.font, icon.glyph), icon
+    assert not card_fronts.has_glyph(font, card_fronts.SHOW_ICON.glyph), "Lobster has no 💿"
+    bare = (card_fronts.Icon(" ", icons[0].font), card_fronts.Icon(" ", icons[1].font))
+    footer = slice((825 + card_fronts.layout()[2]) // 2, 825)
+    assert not np.array_equal(printable[footer], np.array(card_fronts.render_front(entry, art, font, font, True, bare))[footer]), \
+        "icons not drawn"
+    assert (printable[footer].max(axis=2) == printable[footer].min(axis=2)).all(), "print footer not black and white"
     print("fronts: 600x825, art centred, stable per-entry palette, printable greyscale")
 
 
@@ -215,19 +237,69 @@ def test_symbols(font: Path) -> None:
     print(f"symbols: {', '.join(symbols.SYMBOLS)} centred and sized, missing glyph rejected")
 
 
+def test_layout() -> None:
+    size, page, margin = (96.0, 96.0), (612.0, 792.0), 18.0
+    pages = print_sheet.layout(50, size, page, margin)
+    assert [len(p) for p in pages] == [42, 8], [len(p) for p in pages]
+    assert [pl.index for p in pages for pl in p] == list(range(50))
+    for p in pages:
+        for pl in p:
+            assert margin <= pl.x and pl.x + size[0] <= page[0] - margin, pl
+            assert margin <= pl.y and pl.y + size[1] <= page[1] - margin, pl
+        xs, ys = sorted({pl.x for pl in p}), sorted({pl.y for pl in p})
+        assert all(b - a == size[0] for a, b in zip(xs, xs[1:])), xs
+        assert all(b - a == size[1] for a, b in zip(ys, ys[1:])), ys
+        assert abs((xs[0] + xs[-1] + size[0]) / 2 - page[0] / 2) < 1e-9, "grid not centred"
+    try:
+        print_sheet.layout(1, (700.0, 100.0), page, margin)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("laid out an image wider than the page")
+    print("layout: 42 frames per letter page, grid centred within margins")
+
+
+def test_pdf(tmp: Path) -> None:
+    rng = np.random.default_rng(2)
+    images = [Image.fromarray(rng.integers(0, 256, (399, 399, 3), dtype=np.uint8)) for _ in range(43)]
+    pdf = tmp / "sheet.pdf"
+    assert print_sheet.write_pdf(pdf, images, (612.0, 792.0), 18.0, 300) == 2
+    data = pdf.read_bytes()
+    assert data.count(b"/Type /Page ") == 2 and b"/Count 2" in data
+    start = int(data[data.rindex(b"startxref") + 10:].split()[0])
+    entries = data[start:].split(b"trailer")[0].splitlines()[3:]
+    for n, entry in enumerate(entries, 1):
+        offset = int(entry.split()[0])
+        assert data[offset:].startswith(f"{n} 0 obj".encode()), n
+    stored = [zlib.decompress(data[m.end() : m.end() + int(m[1])])
+              for m in re.finditer(rb"/FlateDecode /Length (\d+) >>\nstream\n", data)]
+    assert stored == [img.tobytes() for img in images], "pixels not stored losslessly in order"
+    try:
+        print_sheet.write_pdf(pdf, images + [Image.new("RGB", (10, 10))], (612.0, 792.0), 18.0, 300)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted mixed sizes")
+    print("pdf: 43 frames on 2 pages, valid xref, pixels stored losslessly")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--zxing", type=Path, required=True, help="installed zxing-wasm package directory")
     parser.add_argument("--symbol-font", type=Path, default=symbols.FONT, help="font with the 歌 and ♪ symbols")
+    parser.add_argument("--show-icon-font", type=Path, default=card_fronts.SHOW_ICON.font)
+    parser.add_argument("--song-icon-font", type=Path, default=card_fronts.SONG_ICON.font)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        for name, test in (("ids", test_ids), ("bundle", test_bundle)):
+        for name, test in (("ids", test_ids), ("bundle", test_bundle), ("pdf", test_pdf)):
             (Path(tmp) / name).mkdir()
             test(Path(tmp) / name)
         test_card_id()
         test_entries()
-        test_fronts()
+        test_fronts((card_fronts.Icon(card_fronts.SHOW_ICON.glyph, args.show_icon_font),
+                     card_fronts.Icon(card_fronts.SONG_ICON.glyph, args.song_icon_font)))
         test_cover_url()
+        test_layout()
         test_symbols(args.symbol_font)
         test_cards(args.zxing, Path(tmp))
 

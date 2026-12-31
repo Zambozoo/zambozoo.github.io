@@ -10,11 +10,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from aztec_cards import BLEED_IN, DPI, MARGIN_IN
+from card_fronts import JP_FONT, load_font
 
 INSET_PX = round((BLEED_IN + MARGIN_IN) * DPI)
 WEIGHT = "Bold"
 RENDER_PX = 1000
-FONT = Path(__file__).resolve().parent / "fonts" / "NotoSansJP.ttf"
+FONT = JP_FONT
 TRIANGLE_DX = 0.55
 TRIANGLE_DY = 0.55
 
@@ -40,15 +41,6 @@ SYMBOLS = {
 MISSING = "\U0010fffd"
 
 
-def load_font(path: Path, size: int) -> ImageFont.FreeTypeFont:
-    font = ImageFont.truetype(str(path), size)
-    try:
-        font.set_variation_by_name(WEIGHT)
-    except OSError:
-        pass
-    return font
-
-
 def draw(glyphs: tuple[tuple[str, float, float], ...], font: ImageFont.FreeTypeFont) -> Image.Image:
     """Return glyphs drawn white on black around the centre of a canvas four times the font size."""
     out = Image.new("L", (4 * RENDER_PX, 4 * RENDER_PX), 0)
@@ -60,7 +52,7 @@ def draw(glyphs: tuple[tuple[str, float, float], ...], font: ImageFont.FreeTypeF
 
 def render_symbol(symbol: Symbol, font_path: Path) -> Image.Image:
     """Return symbol scaled so its ink fills the image inside INSET_PX and centred on it."""
-    font = load_font(font_path, RENDER_PX)
+    font = load_font(font_path, RENDER_PX, WEIGHT)
     missing = draw(((MISSING, 0, 0),), font).tobytes()
     for char in {c for text, _, _ in symbol.glyphs for c in text}:
         if draw(((char, 0, 0),), font).tobytes() == missing:

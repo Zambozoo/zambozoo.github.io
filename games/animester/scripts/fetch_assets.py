@@ -13,13 +13,14 @@ from pathlib import Path
 
 import symbols
 from aztec_cards import FONT
-from card_fronts import COVERS, ENTRIES, TEXT_FONT, read_entries
+from card_fronts import COVERS, EMOJI_FONT, ENTRIES, TEXT_FONT, read_entries
 
 USER_AGENT = "Mozilla/5.0 (compatible; animester)"
 FONTS = {
     FONT: "https://github.com/google/fonts/raw/main/ofl/lobster/Lobster-Regular.ttf",
     TEXT_FONT: "https://github.com/google/fonts/raw/main/ofl/roboto/Roboto%5Bwdth,wght%5D.ttf",
     symbols.FONT: "https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+    EMOJI_FONT: "https://github.com/google/fonts/raw/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf",
 }
 PAGE_DELAY_S = 0.4
 
